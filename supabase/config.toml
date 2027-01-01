@@ -1,0 +1,10 @@
+project_id = "marlontech-pos"
+
+[auth]
+minimum_password_length = 6
+
+[functions.pesepay-initiate]
+verify_jwt = true
+
+[functions.pesepay-status]
+verify_jwt = true
