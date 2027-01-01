@@ -1,143 +1,137 @@
 import { APP_NAME } from '../config'
-import { isoDate, money } from './format'
-import { financials } from './stats'
-import type { ShopData } from './types'
+import { dateTime, isoDate, money, quantity, receiptNumber } from './format'
+import { byBranch, byCashier, byExpense, byMethod, financials, productRanks, salesOverTime, stockOf } from './stats'
+import type { Branch, MoneyEntry, Sale, ShopData } from './types'
 
-export interface ReportRow {
-  date: Date
-  type: 'SALE' | 'PURCHASE ORDER' | 'EXPENSE'
-  description: string
-  reference: string
-  income: number
-  expense: number
+/** One table. The screen, the PDF and the Excel file are all drawn from this. */
+export interface Section {
+  title: string
+  columns: { label: string; kind?: 'money' | 'number' }[]
+  rows: (string | number)[][]
 }
 
 export interface Report {
-  email: string
+  business: string
+  shops: string
   from: string
   to: string
-  rows: ReportRow[]
-  totals: ReturnType<typeof financials>
+  sections: Section[]
 }
 
-/** `from` and `to` are local calendar dates (YYYY-MM-DD); both days are included in full. */
-export function buildReport(data: ShopData, email: string, from: string, to: string): Report {
-  const start = new Date(`${from}T00:00:00`).getTime()
-  const end = new Date(`${to}T23:59:59.999`).getTime()
-  const inRange = (row: { created_at: string }) => {
-    const time = new Date(row.created_at).getTime()
-    return time >= start && time <= end
+interface Input {
+  business: string
+  branches: Branch[]
+  from: string
+  to: string
+  sales: Sale[]
+  money: MoneyEntry[]
+  data: Pick<ShopData, 'products' | 'customers' | 'stock'>
+}
+
+export const formatCell = (value: string | number, kind?: 'money' | 'number') =>
+  typeof value === 'string' ? value : kind === 'money' ? money(value) : quantity(value)
+
+export function buildReport({ business, branches, from, to, sales, money: entries, data }: Input): Report {
+  const f = financials(sales, entries)
+  const ids = branches.map((b) => b.id)
+  const branchName = (id: string) => branches.find((b) => b.id === id)?.name ?? ''
+  const ranks = productRanks(data.products, sales)
+  const amount = { label: 'Amount', kind: 'money' } as const
+  const count = { label: 'Transactions', kind: 'number' } as const
+  const grouped = (rows: { label: string; count: number; amount: number }[]) => rows.map((r) => [r.label, r.count, r.amount])
+  const valuation = data.products.map((p) => {
+    const units = stockOf(data.stock, p.id, ids)
+    return [p.name, units, units * (p.cost_price ?? 0), units * p.selling_price]
+  })
+  const column = (rows: (string | number)[][], i: number) => rows.reduce((n, r) => n + (r[i] as number), 0)
+  const rankColumns: Section['columns'] = [{ label: 'Product' }, { label: 'Units sold', kind: 'number' }, { label: 'Sales', kind: 'money' }]
+
+  return {
+    business, from, to, shops: branches.map((b) => b.name).join(', '),
+    sections: [
+      {
+        title: 'Profit and loss', columns: [{ label: 'Item' }, amount],
+        rows: [
+          ['Total sales', f.total], ['VAT included', -f.vat], ['Sales without VAT', f.revenue], ['Cost of goods sold', -f.cost],
+          ['Gross profit', f.grossProfit], ['Expenses', -f.expenses], ['Net profit', f.netProfit],
+          ['Discounts given', f.discounts], ['Sold on credit', f.credit], ['Refunded sales (not counted above)', f.refunds],
+        ],
+      },
+      { title: 'Sales over time', columns: [{ label: 'Period' }, amount], rows: salesOverTime(sales, from, to).map((r) => [r.label, r.amount]) },
+      { title: 'Payment methods', columns: [{ label: 'Method' }, { label: 'Payments', kind: 'number' }, { label: 'Amount (USD)', kind: 'money' }], rows: grouped(byMethod(sales)) },
+      { title: 'Best sellers', columns: rankColumns, rows: ranks.filter((r) => r.units > 0).slice(0, 50).map((r) => [r.name, r.units, r.revenue]) },
+      { title: 'Slow movers', columns: rankColumns, rows: [...ranks].sort((a, b) => a.units - b.units).slice(0, 50).map((r) => [r.name, r.units, r.revenue]) },
+      { title: 'Sales by cashier', columns: [{ label: 'Cashier' }, count, amount], rows: grouped(byCashier(sales)) },
+      { title: 'Sales by shop', columns: [{ label: 'Shop' }, count, amount], rows: grouped(byBranch(sales, branchName)) },
+      { title: 'Expenses', columns: [{ label: 'Category' }, { label: 'Entries', kind: 'number' }, amount], rows: grouped(byExpense(entries)) },
+      {
+        title: 'Tax summary', columns: [{ label: 'Item' }, amount],
+        rows: [['Sales including VAT', f.total], ['VAT collected', f.vat], ['Sales without VAT', f.revenue]],
+      },
+      {
+        title: 'Stock valuation (today)',
+        columns: [{ label: 'Product' }, { label: 'In stock', kind: 'number' }, { label: 'At cost', kind: 'money' }, { label: 'At selling price', kind: 'money' }],
+        rows: [...valuation, ['Total', column(valuation, 1), column(valuation, 2), column(valuation, 3)]],
+      },
+      {
+        title: 'Customer debts (today)', columns: [{ label: 'Customer' }, { label: 'Phone' }, { label: 'Owes', kind: 'money' }],
+        rows: data.customers.filter((c) => c.balance > 0).sort((a, b) => b.balance - a.balance).map((c) => [c.name, c.phone, c.balance]),
+      },
+      {
+        title: 'Transactions',
+        columns: [{ label: 'Date' }, { label: 'Receipt' }, { label: 'Shop' }, { label: 'Cashier' }, { label: 'Customer' }, { label: 'Status' }, { label: 'Total', kind: 'money' }],
+        rows: sales.map((s) => [dateTime(s.created_at), receiptNumber(s.id), branchName(s.branch_id), s.cashier_name, s.customer_name, s.status.replace('_', ' '), s.total]),
+      },
+    ],
   }
-  const sales = data.sales.filter(inRange)
-  const purchaseOrders = data.purchaseOrders.filter(inRange)
-  const expenses = data.expenses.filter(inRange)
-  const batchCodes = new Map(data.batches.map((b) => [b.id, b.batch_code]))
-
-  const rows: ReportRow[] = [
-    ...sales.map((s) => ({
-      date: new Date(s.created_at), type: 'SALE' as const, description: s.product_name,
-      reference: s.customer_name, income: s.total_price, expense: 0,
-    })),
-    ...purchaseOrders.map((p) => ({
-      date: new Date(p.created_at), type: 'PURCHASE ORDER' as const, description: p.product_name,
-      reference: batchCodes.get(p.batch_id) ?? '', income: 0, expense: p.total_cost,
-    })),
-    ...expenses.map((e) => ({
-      date: new Date(e.created_at), type: 'EXPENSE' as const, description: e.title,
-      reference: e.category, income: 0, expense: e.amount,
-    })),
-  ].sort((a, b) => b.date.getTime() - a.date.getTime())
-
-  return { email, from, to, rows, totals: financials(sales, purchaseOrders, expenses) }
 }
 
-/** Quotes text, and stops spreadsheets from running typed text as a formula. */
-export function csvText(value: string) {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
-  return /[",\r\n]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
-}
-
-export function toCsv({ email, from, to, rows, totals }: Report): string {
-  const lines = [
-    [APP_NAME.toUpperCase()],
-    ['FINANCIAL & ACCOUNTING STATEMENT'],
-    ['Account Email', csvText(email)],
-    ['Statement Period', `${from} to ${to}`],
-    ['Generated On', isoDate(new Date())],
-    [],
-    ['EXECUTIVE FINANCIAL SUMMARY'],
-    ['Metric', 'Amount ($)', 'Notes'],
-    ['Gross Sales Revenue', totals.revenue.toFixed(2), 'Total sales income'],
-    ['Stock Purchase Orders', totals.stockCosts.toFixed(2), 'Batch stock purchases'],
-    ['Operating Expenses', totals.operatingExpenses.toFixed(2), 'Daily/Monthly/Misc expenses'],
-    ['Total Costs & Expenses', totals.totalExpenses.toFixed(2), 'Purchase orders + operating expenses'],
-    ['Net Profit / Loss', totals.netProfit.toFixed(2), 'Revenue minus total costs'],
-    ['Profit Margin (%)', `${totals.margin.toFixed(1)}%`, 'Net profit percentage'],
-    [],
-    ['ITEMIZED ACCOUNTING TRANSACTIONS & EXPENSES'],
-    ['Date', 'Type', 'Description', 'Ref / Customer', 'Revenue ($)', 'Expense ($)'],
-    ...rows.map((r) => [
-      isoDate(r.date), r.type, csvText(r.description), csvText(r.reference), r.income.toFixed(2), r.expense.toFixed(2),
-    ]),
-    ['TOTALS', `${rows.length} records`, '', '', totals.revenue.toFixed(2), totals.totalExpenses.toFixed(2)],
-  ]
-  // The byte order mark makes Excel read the file as UTF-8.
-  return '\uFEFF' + lines.map((line) => line.join(',')).join('\r\n') + '\r\n'
-}
-
-export async function toPdf({ email, from, to, rows, totals }: Report): Promise<Blob> {
+export async function toPdf(report: Report): Promise<Blob> {
   const [{ jsPDF }, { autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')])
   const doc = new jsPDF({ unit: 'pt', format: 'a4' })
   const margin = 40
+  doc.setFont('helvetica', 'bold').setFontSize(16).setTextColor('#1B2A41').text(report.business, margin, 50)
+  doc.setFont('helvetica', 'normal').setFontSize(10)
+  doc.text(`Shops: ${report.shops}`, margin, 68, { maxWidth: 515 })
+  doc.text(`Period: ${report.from} to ${report.to}    Generated: ${isoDate(new Date())}    ${APP_NAME}`, margin, 94)
 
-  doc.setFont('helvetica', 'bold').setFontSize(16).setTextColor('#A9573D').text(APP_NAME, margin, 50)
-  doc.setFontSize(10).setTextColor('#6F655D').text('FINANCIAL & ACCOUNTING STATEMENT', margin, 67)
-  doc.setFont('helvetica', 'normal').setTextColor('#1F1A17')
-  doc.text(`Account: ${email}`, margin, 92)
-  doc.text(`Period: ${from} to ${to}`, margin, 107)
-  doc.text(`Generated: ${isoDate(new Date())}`, margin, 122)
-
-  autoTable(doc, {
-    startY: 138,
-    margin: { left: margin, right: margin },
-    theme: 'grid',
-    styles: { fontSize: 10, lineColor: '#F0DED4', textColor: '#1F1A17' },
-    columnStyles: { 1: { halign: 'right' } },
-    body: [
-      ['Gross sales revenue', money(totals.revenue)],
-      ['Stock purchase orders', money(totals.stockCosts)],
-      ['Operating expenses', money(totals.operatingExpenses)],
-      ['Total expenses', money(totals.totalExpenses)],
-      [`Net profit / loss (${totals.margin.toFixed(1)}%)`, money(totals.netProfit)],
-    ],
-    didParseCell: ({ row, cell }) => {
-      if (row.index === 4) cell.styles.fontStyle = 'bold'
-    },
-  })
-
-  autoTable(doc, {
-    margin: { left: margin, right: margin },
-    styles: { fontSize: 8, textColor: '#1F1A17' },
-    headStyles: { fillColor: '#A9573D', textColor: '#FFFFFF' },
-    footStyles: { fillColor: '#F6E7E1', textColor: '#1F1A17' },
-    alternateRowStyles: { fillColor: '#FBF6F3' },
-    columnStyles: { 4: { halign: 'right' }, 5: { halign: 'right' } },
-    showFoot: 'lastPage',
-    head: [['Date', 'Type', 'Description', 'Ref / Customer', 'Income', 'Expense']],
-    body: rows.map((r) => [
-      isoDate(r.date), r.type, r.description, r.reference,
-      r.income ? money(r.income) : '-', r.expense ? money(r.expense) : '-',
-    ]),
-    foot: [[`Totals (${rows.length})`, '', '', '', money(totals.revenue), money(totals.totalExpenses)]],
-  })
+  let y = 120
+  for (const section of report.sections) {
+    if (section.rows.length === 0) continue
+    if (y > 720) {
+      doc.addPage()
+      y = 50
+    }
+    doc.setFont('helvetica', 'bold').setFontSize(11).setTextColor('#1B2A41').text(section.title, margin, y)
+    autoTable(doc, {
+      startY: y + 8,
+      margin: { left: margin, right: margin },
+      styles: { fontSize: 8, textColor: '#1B2A41' },
+      headStyles: { fillColor: '#1B2A41', textColor: '#FFFFFF' },
+      alternateRowStyles: { fillColor: '#FFFAF5' },
+      columnStyles: Object.fromEntries(section.columns.map((c, i) => [i, { halign: c.kind ? 'right' as const : 'left' as const }])),
+      head: [section.columns.map((c) => c.label)],
+      body: section.rows.map((row) => row.map((cell, i) => formatCell(cell, section.columns[i].kind))),
+    })
+    y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 30
+  }
   return doc.output('blob')
 }
 
-export function download(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+/** One sheet per section. Typed text is stored as text, so it can never run as a formula. */
+export const excelSheets = (report: Report) =>
+  report.sections.map((section) => ({
+    sheet: section.title.replace(/[()]/g, '').slice(0, 31),
+    data: [
+      section.columns.map((c) => ({ value: c.label, type: String, fontWeight: 'bold' as const })),
+      ...section.rows.map((row) => row.map((value, i) => (typeof value === 'number'
+        ? { value, type: Number, format: section.columns[i].kind === 'money' ? '#,##0.00' : '#,##0.###' }
+        : { value, type: String }))),
+    ],
+    columns: section.columns.map(() => ({ width: 24 })),
+  }))
+
+export async function toExcel(report: Report): Promise<Blob> {
+  const { default: writeExcel } = await import('write-excel-file/browser')
+  return writeExcel(excelSheets(report)).toBlob()
 }

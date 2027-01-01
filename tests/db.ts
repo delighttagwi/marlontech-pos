@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 const SUPABASE_STUB = `
   create role anon; create role authenticated; create role service_role bypassrls;
   create schema auth; create schema storage;
-  create table auth.users (id uuid primary key default gen_random_uuid(), email text);
+  create table auth.users (id uuid primary key default gen_random_uuid(), email text, email_confirmed_at timestamptz default now());
   create function auth.uid() returns uuid language sql stable as
     $$ select nullif(current_setting('request.jwt.sub', true), '')::uuid $$;
   create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
@@ -20,11 +20,15 @@ const SUPABASE_STUB = `
   create publication supabase_realtime;
 `
 
-export async function createDb() {
+/** `beforeMigration` runs just before the named file, to test how existing data is carried over. */
+export async function createDb(beforeMigration?: { file: string; run: (db: PGlite) => Promise<unknown> }) {
   const db = new PGlite()
   await db.exec(SUPABASE_STUB)
   const dir = new URL('../supabase/migrations/', import.meta.url)
-  for (const file of readdirSync(dir).sort()) await db.exec(readFileSync(new URL(file, dir), 'utf8'))
+  for (const file of readdirSync(dir).sort()) {
+    if (beforeMigration && file.includes(beforeMigration.file)) await beforeMigration.run(db)
+    await db.exec(readFileSync(new URL(file, dir), 'utf8'))
+  }
 
   const addUser = async (email: string) =>
     (await db.query<{ id: string }>('insert into auth.users (email) values ($1) returning id', [email])).rows[0].id

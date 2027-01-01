@@ -8,3 +8,11 @@ verify_jwt = true
 
 [functions.pesepay-status]
 verify_jwt = true
+
+# Pesepay has no Supabase login. The function believes nothing it is sent.
+[functions.pesepay-callback]
+verify_jwt = false
+
+# Only sends the browser back to the Android app.
+[functions.pesepay-return]
+verify_jwt = false

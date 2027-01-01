@@ -1,49 +1,52 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { useShop } from '../context/shop'
-import { checkPayments } from '../lib/api'
+import { checkPayments, currentCheckout, type PaymentCheck } from '../lib/api'
+import { money, plural } from '../lib/format'
 
 const ATTEMPTS = 5
 
-/** Pesepay sends the customer back here. The server decides whether they paid, not this URL. */
+/** Pesepay sends the customer back here. The server decides whether this payment went through, not this URL. */
 export function PaymentReturn() {
-  const { refresh } = useShop()
-  const [result, setResult] = useState<'checking' | 'paid' | 'pending' | 'failed'>('checking')
+  const [checking, setChecking] = useState(true)
+  const [payment, setPayment] = useState<PaymentCheck['payment']>(null)
 
   useEffect(() => {
     let cancelled = false
     const run = async () => {
       for (let attempt = 1; attempt <= ATTEMPTS && !cancelled; attempt++) {
-        const status = await checkPayments().catch(() => ({ paid: false, pending: true }))
+        const check = await checkPayments(currentCheckout()).catch(() => null)
         if (cancelled) return
-        if (status.paid) {
-          await refresh()
-          return setResult('paid')
-        }
-        if (!status.pending) return setResult('failed')
-        await new Promise((resolve) => setTimeout(resolve, 3000))
+        if (check) setPayment(check.payment)
+        if (check?.payment && check.payment.status !== 'pending') break
+        if (attempt < ATTEMPTS) await new Promise((resolve) => setTimeout(resolve, 3000))
       }
-      if (!cancelled) setResult('pending')
+      if (!cancelled) setChecking(false)
     }
     void run()
     return () => {
       cancelled = true
     }
-  }, [refresh])
+  }, [])
 
-  const text = {
-    checking: ['Checking your payment…', 'This can take a few seconds.'],
-    paid: ['Payment confirmed', 'Pro is active for the next month.'],
-    pending: ['Payment not confirmed yet', 'If you paid, open Subscription in a few minutes and choose "I have already paid".'],
-    failed: ['No completed payment found', 'If you have paid, your subscription on the home page may already be active. Otherwise you can try again.'],
-  }[result]
+  const what = payment && `${money(payment.amount)} for ${plural(payment.months, 'month')}`
+  const [title, text] = checking ? ['Checking your payment…', 'This can take a few seconds. Please keep this page open.']
+    : payment?.status === 'paid' ? ['Payment confirmed', `${what}. Your licence is active.`]
+      : payment?.status === 'failed' ? ['Payment failed', `Your payment of ${what} did not go through, so your licence was not changed.`]
+        : ['Payment not confirmed yet', 'If you paid, open Settings & Licensing in a few minutes and choose "I have already paid".']
 
   return (
     <main className="auth">
       <section className="card" aria-live="polite">
-        <h1>{text[0]}</h1>
-        <p>{text[1]}</p>
-        {result !== 'checking' && <Link to="/" replace>Go to the app</Link>}
+        <h1 className={!checking && payment?.status === 'failed' ? 'negative' : undefined}>{title}</h1>
+        <p>{text}</p>
+        {!checking && (
+          <div className="buttons">
+            {payment?.status === 'paid' ? <Link className="file primary" to="/" replace>Go to the app</Link> : <>
+              <Link className="file primary" to="/settings" replace>{payment?.status === 'failed' ? 'Try again' : 'Settings & Licensing'}</Link>
+              <Link className="file" to="/" replace>Go to the app</Link>
+            </>}
+          </div>
+        )}
       </section>
     </main>
   )

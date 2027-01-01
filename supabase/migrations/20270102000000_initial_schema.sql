@@ -1,4 +1,4 @@
--- Marlontech Quick POS: schema, row level security and stock-safe write functions.
+-- Marlontech POS: schema, row level security and stock-safe write functions.
 -- Ported from the Android app's SQLite database (DatabaseHelper.java).
 
 -- ---------------------------------------------------------------- tables

@@ -1,19 +1,34 @@
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { useEffect, type ReactNode } from 'react'
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { Layout } from './components/Layout'
+import { AccountProvider, useAccount } from './context/account'
 import { useAuth } from './context/auth'
-import { ShopProvider } from './context/shop'
-import { Batches } from './pages/Batches'
-import { Home } from './pages/Home'
+import { PlatformProvider } from './context/platform'
+import { ShopProvider, useShop } from './context/shop'
+import { connectApp } from './lib/native'
+import type { Permission } from './lib/types'
+import { Customers } from './pages/Customers'
+import { Dashboard } from './pages/Dashboard'
+import { Finance } from './pages/Finance'
 import { PaymentReturn } from './pages/PaymentReturn'
+import { PointOfSale } from './pages/PointOfSale'
 import { Products } from './pages/Products'
-import { Sales } from './pages/Sales'
+import { Reports } from './pages/Reports'
+import { Settings } from './pages/Settings'
 import { SignIn } from './pages/SignIn'
-import { Stats } from './pages/Stats'
+import { Staff } from './pages/Staff'
+import { Suppliers } from './pages/Suppliers'
+import { SystemAdmin } from './pages/SystemAdmin'
+
+function Only({ permission, children }: { permission: Permission; children: ReactNode }) {
+  return useShop().can(permission) ? children : <Navigate to="/" replace />
+}
 
 export function App() {
   const { user, loading } = useAuth()
+  const navigate = useNavigate()
+  useEffect(() => connectApp(() => navigate('/payment/return', { replace: true })), [navigate])
   if (loading) return <p className="empty">Loading…</p>
-
   if (!user) {
     return (
       <Routes>
@@ -22,20 +37,34 @@ export function App() {
       </Routes>
     )
   }
-
-  // The key gives each account a fresh store, so no data carries over on a switch.
   return (
-    <ShopProvider key={user.id} user={user}>
+    <PlatformProvider key={user.id}>
       <Routes>
+        <Route path="/system" element={<SystemAdmin user={user} />} />
         <Route path="/payment/return" element={<PaymentReturn />} />
+        <Route path="*" element={<AccountProvider user={user}><Shop /></AccountProvider>} />
+      </Routes>
+    </PlatformProvider>
+  )
+}
+
+function Shop() {
+  const { branch } = useAccount()
+  return (
+    <ShopProvider key={branch.id}>{/* starts clean when another shop is opened */}
+      <Routes>
         <Route element={<Layout />}>
-          <Route index element={<Home />} />
-          <Route path="products" element={<Products />} />
-          <Route path="batches" element={<Batches />} />
-          <Route path="sales" element={<Sales />} />
-          <Route path="stats" element={<Stats />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route index element={<Dashboard />} />
+          <Route path="/pos" element={<PointOfSale />} />
+          <Route path="/products" element={<Products />} />
+          <Route path="/customers" element={<Customers />} />
+          <Route path="/suppliers" element={<Only permission="purchases"><Suppliers /></Only>} />
+          <Route path="/finance" element={<Finance />} />
+          <Route path="/reports" element={<Only permission="reports"><Reports /></Only>} />
+          <Route path="/staff" element={<Only permission="admin"><Staff /></Only>} />
+          <Route path="/settings" element={<Settings />} />
         </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </ShopProvider>
   )
