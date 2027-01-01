@@ -4,7 +4,7 @@ import { Modal } from '../components/Modal'
 import { PageHead, Table, Tabs } from '../components/ui'
 import { useShop } from '../context/shop'
 import { useToast } from '../context/toast'
-import { loadSupplierHistory, rpc } from '../lib/api'
+import { loadSupplierHistory } from '../lib/api'
 import { lineTotal } from '../lib/cart'
 import { useForm } from '../lib/form'
 import { dateTime, errorMessage, money, quantity } from '../lib/format'
@@ -58,15 +58,14 @@ export function Suppliers() {
 }
 
 function SupplierDialog({ supplier, onClose }: { supplier?: Supplier; onClose: () => void }) {
-  const { business, refresh } = useShop()
+  const { business, save } = useShop()
   const notify = useToast()
   const [id] = useState(() => supplier?.id ?? crypto.randomUUID())
   const { form, field } = useForm({ name: supplier?.name ?? '', phone: supplier?.phone ?? '', email: supplier?.email ?? '', address: supplier?.address ?? '' })
   return (
     <Modal title={supplier ? 'Edit supplier' : 'Add supplier'} submitLabel="Save" onClose={onClose} onSubmit={async () => {
-      await rpc('save_supplier', { p: { ...form, id, business_id: business.id } })
-      notify('Supplier saved.')
-      await refresh()
+      const result = await save('save_supplier', { ...form, id, business_id: business.id })
+      notify(result === 'saved' ? 'Supplier saved.' : 'Saved on this device. It will be sent when internet returns.')
     }}>
       <label>Name<input required {...field('name')} /></label>
       <label>Phone<input type="tel" {...field('phone')} /></label>
@@ -95,7 +94,7 @@ function SupplierHistory({ supplier, onClose }: { supplier: Supplier; onClose: (
 }
 
 function PurchaseDialog({ onClose }: { onClose: () => void }) {
-  const { data, branch, refresh } = useShop()
+  const { data, branch, save } = useShop()
   const notify = useToast()
   const [id] = useState(() => crypto.randomUUID()) // Same id on a retry, so stock is never added twice.
   const newRow = () => ({ product_id: data.products[0].id, quantity: '1', unit_cost: String(data.products[0].cost_price ?? 0) })
@@ -107,12 +106,14 @@ function PurchaseDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <Modal title="Record purchase" submitLabel="Add to stock" onClose={onClose} onSubmit={async () => {
-      await rpc('record_purchase', { p: {
-        ...form, id, branch_id: branch.id, supplier_id: form.supplier_id || null, paid: paid === null ? Math.round(total * 100) / 100 : Number(paid),
+      const paidNow = paid === null ? Math.round(total * 100) / 100 : Number(paid)
+      if (paidNow - total > 0.004) throw new Error('The amount paid is more than the total.')
+      if (total - paidNow > 0.004 && !form.supplier_id) throw new Error('Choose a supplier, or pay the full amount.')
+      const result = await save('record_purchase', {
+        ...form, id, branch_id: branch.id, supplier_id: form.supplier_id || null, paid: paidNow,
         items: rows.map((r) => ({ product_id: r.product_id, quantity: Number(r.quantity), unit_cost: Number(r.unit_cost) })),
-      } })
-      notify(`Purchase recorded. Stock added to ${branch.name}.`)
-      await refresh()
+      })
+      notify(result === 'saved' ? `Purchase recorded. Stock added to ${branch.name}.` : 'Saved on this device. It will be sent when internet returns.')
     }}>
       <div className="columns">
         <label>Supplier<select {...field('supplier_id')}><option value="">None</option>{data.suppliers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>

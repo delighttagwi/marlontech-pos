@@ -6,6 +6,7 @@ import { useShop } from '../context/shop'
 import { useToast } from '../context/toast'
 import { loadStatement } from '../lib/api'
 import { useForm } from '../lib/form'
+import { printPage } from '../lib/native'
 import { dateTime, errorMessage, money, quantity, receiptNumber } from '../lib/format'
 import type { Customer, MoneyEntry, Sale } from '../lib/types'
 
@@ -97,7 +98,7 @@ function Statement({ customer, onClose }: { customer: Customer; onClose: () => v
         <p className="total">Balance owed: {money(customer.balance)}</p>
       </div>
       {!can('reports') && <p className="muted">Only entries you recorded are listed. The balance is complete.</p>}
-      <button type="button" onClick={() => window.print()}>Print</button>
+      <button type="button" onClick={printPage}>Print</button>
     </Modal>
   )
 }

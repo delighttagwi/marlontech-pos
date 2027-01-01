@@ -1,6 +1,7 @@
 import { useShop } from '../context/shop'
 import { useToast } from '../context/toast'
 import { cash, dateTime, money, quantity, receiptNumber } from '../lib/format'
+import { printPage } from '../lib/native'
 import { receiptText } from '../lib/receipt'
 import { METHODS, type Sale } from '../lib/types'
 import { Modal } from './Modal'
@@ -34,7 +35,7 @@ export function ReceiptDialog({ sale, change, onClose }: { sale: Sale; change?: 
         <p>{business.receipt_footer}</p>
       </div>
       <div className="buttons">
-        <button type="button" className="primary" onClick={() => window.print()}>Print</button>
+        <button type="button" className="primary" onClick={printPage}>Print</button>
         <a className="file" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(text)}`}>WhatsApp</a>
         <button type="button" onClick={() => navigator.clipboard.writeText(text).then(() => notify('Receipt copied.'), () => notify('Could not copy.', 'error'))}>Copy</button>
       </div>

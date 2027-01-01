@@ -7,11 +7,15 @@ export function env(name: string): string {
   return value
 }
 
+/** Where the Android app's own pages load from. It has no public address, so payments return through pesepay-return. */
+export const ANDROID_APP = 'https://localhost'
+
 /**
  * The address of the app. SITE_URL may list several, separated by commas: customers go back to
  * the one they came from, and anything not on the list gets the first.
  */
 function siteUrl(request: Request): string {
+  if (request.headers.get('Origin') === ANDROID_APP) return ANDROID_APP
   const sites = env('SITE_URL').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
   return sites.find((s) => s === request.headers.get('Origin')) ?? sites[0]
 }

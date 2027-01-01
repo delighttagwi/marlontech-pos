@@ -60,6 +60,25 @@ describe('offline work', () => {
     expect(shop.stock[0].quantity).toBe(9)
     expect(withPending(shop, [queued], 'b2').stock[0].quantity).toBe(9)
   })
+  it('shows products, stock, suppliers and purchases that are waiting, in order', () => {
+    const product_id = 'cola'
+    const next = withPending({ ...shop, suppliers: [], purchases: [] }, [
+      operation('save_product', { id: product_id, business_id: 'x', branch_id: 'b1', name: 'Cola', selling_price: 2, cost_price: 1, taxable: true, opening_stock: 10 }),
+      operation('save_supplier', { id: 's', business_id: 'x', name: 'Delta' }),
+      operation('record_purchase', { id: 'p', branch_id: 'b1', supplier_id: 's', paid: 5, reference: '', notes: '', items: [{ product_id, quantity: 6, unit_cost: 1.5 }] }),
+      operation('adjust_stock', { p_id: 'a', p_branch: 'b1', p_product: product_id, p_change: -1, p_note: 'Broken' }),
+      operation('transfer_stock', { p_id: 't', p_from: 'b1', p_to: 'b2', p_product: product_id, p_quantity: 4 }),
+      { ...operation('adjust_stock', { p_id: 'r', p_branch: 'b1', p_product: product_id, p_change: 100, p_note: '' }), error: 'Refused' },
+      operation('record_sale', { ...queued.payload, items: [{ product_id, quantity: 2, unit_price: 2 }] }),
+    ], 'b1')
+    const left = (branch: string) => next.stock.find((s) => s.product_id === product_id && s.branch_id === branch)?.quantity
+    expect([left('b1'), left('b2')]).toEqual([9, 4]) // 10 + 6 - 1 - 4 - 2
+    expect(next.products.find((p) => p.id === product_id)).toMatchObject({ name: 'Cola', cost_price: 1.5 })
+    expect(next.suppliers).toEqual([expect.objectContaining({ name: 'Delta', balance: 4 })])
+    expect(next.purchases).toEqual([expect.objectContaining({ total: 9, supplier_name: 'Delta' })])
+    expect(next.sales[0]).toMatchObject({ total: 4, sale_costs: { cost: 3 }, sale_items: [expect.objectContaining({ product_name: 'Cola' })] })
+    expect(shop.products.some((p) => p.id === product_id)).toBe(false)
+  })
   it('does not count a sale twice once the server has it', () => {
     expect(withPending({ ...shop, sales: [sale('new', 2, '2026-11-04')] }, [queued], 'b1').stock[0].quantity).toBe(9)
   })

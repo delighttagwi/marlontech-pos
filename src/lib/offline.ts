@@ -4,7 +4,7 @@ export interface Operation {
   id: string
   userId: string
   branchId: string
-  name: 'record_sale' | 'record_money' | 'save_customer'
+  name: 'record_sale' | 'record_money' | 'save_customer' | 'save_product' | 'adjust_stock' | 'transfer_stock' | 'save_supplier' | 'record_purchase'
   payload: Record<string, unknown>
   createdAt: string
   /** Set when the server refused it. It is kept until someone retries or discards it. */
@@ -57,3 +57,6 @@ export async function operationsOf(userId: string) {
 export const readCache = <T>(key: string) => run<T | undefined>('cache', 'readonly', (s) => s.get(key)).catch(() => undefined)
 export const writeCache = (key: string, value: unknown) =>
   run('cache', 'readwrite', (s) => s.put(value, key)).then(() => {}, (e) => console.error('Could not save offline data', e))
+
+/** The name of one person's copy of one shop. */
+export const shopCache = (userId: string, branchId: string) => `shop:${userId}:${branchId}`

@@ -44,10 +44,12 @@ export function AccountProvider({ user, children }: { user: AppUser; children: R
   }, [user.id])
 
   useEffect(() => {
+    // Open from this device's copy at once; the server's answer replaces it.
+    void readCache<Account[]>(`accounts:${user.id}`).then((cached) => { if (cached?.length) setAccounts((current) => current ?? cached) })
     void reloadAccounts()
     window.addEventListener('online', reloadAccounts)
     return () => window.removeEventListener('online', reloadAccounts)
-  }, [reloadAccounts])
+  }, [reloadAccounts, user.id])
 
   const openShop = useCallback((branchId: string | null) => {
     if (branchId) localStorage.setItem(shopKey, branchId)

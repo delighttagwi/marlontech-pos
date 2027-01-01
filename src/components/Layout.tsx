@@ -10,6 +10,7 @@ import { useIdleSignOut } from '../lib/idle'
 import type { Permission } from '../lib/types'
 import { Icon, type IconName } from './Icon'
 import { LockScreen } from './LicencePanel'
+import { SyncButton } from './SyncButton'
 
 const SECTIONS: [path: string, label: string, icon: IconName, permission?: Permission][] = [
   ['/', 'Dashboard', 'dashboard'],
@@ -43,7 +44,7 @@ export function Layout() {
         <button className="menu-button" aria-label="Menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="menu" /></button>
         <img src="/icon.svg" alt={APP_NAME} width="40" height="40" />
         <strong className="grow">{business.name}</strong>
-        <span className={`cloud ${online && !error ? '' : 'off'}`} title={online && !error ? 'Connected' : 'Not connected'}><Icon name="cloud" /></span>
+        <SyncButton />
         {shops.length > 1 ? (
           <select aria-label="Open shop" value={branch.id} onChange={(e) => openShop(e.target.value)}>
             {shops.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
@@ -58,11 +59,15 @@ export function Layout() {
         <div className="who">
           <strong>{account.member.full_name || user.email}</strong>
           <span className="muted">{account.member.role}</span>
-          <button className="danger text" onClick={signOut}>Sign out</button>
+          <button className="danger text" onClick={() => {
+            const warning = !online ? 'You are offline. If you sign out, nobody can sign in here until there is internet.'
+              : waiting > 0 ? `${plural(waiting, 'record')} not sent yet. It stays on this device and is sent when you sign in here again.` : ''
+            if (!warning || confirm(`${warning} Sign out?`)) void signOut()
+          }}>Sign out</button>
         </div>
       </nav>
       <main>
-        {!online && <p className="banner">You are offline. You can keep selling. {waiting > 0 && `${plural(waiting, 'record')} will be sent when internet returns.`}</p>}
+        {!online && <p className="banner">You are offline. You can keep working. {waiting > 0 && `${plural(waiting, 'record')} will be sent when internet returns.`}</p>}
         {online && waiting > 0 && <p className="banner">Sending {plural(waiting, 'saved record')}…</p>}
         {refused > 0 && <p className="banner warn">{plural(refused, 'offline record')} could not be saved. <NavLink to="/settings">Review</NavLink></p>}
         {online && error && <p className="banner">Could not load the latest data: {error} <button className="text" onClick={refresh}>Try again</button></p>}
@@ -72,7 +77,7 @@ export function Layout() {
         )}
         {blocked ? <p className="empty">This device has been blocked by the business owner.</p>
           : !licence.active ? <LockScreen />
-            : ready ? <Outlet /> : !error && <p className="empty">Loading…</p>}
+            : ready ? <Outlet /> : error ? !online && <p className="empty">This shop is not stored on this device yet. Open it once with internet.</p> : <p className="empty">Loading…</p>}
       </main>
     </div>
   )

@@ -1,10 +1,11 @@
-import type { ReactNode } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { useEffect, type ReactNode } from 'react'
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { Layout } from './components/Layout'
 import { AccountProvider, useAccount } from './context/account'
 import { useAuth } from './context/auth'
 import { PlatformProvider } from './context/platform'
 import { ShopProvider, useShop } from './context/shop'
+import { connectApp } from './lib/native'
 import type { Permission } from './lib/types'
 import { Customers } from './pages/Customers'
 import { Dashboard } from './pages/Dashboard'
@@ -25,6 +26,8 @@ function Only({ permission, children }: { permission: Permission; children: Reac
 
 export function App() {
   const { user, loading } = useAuth()
+  const navigate = useNavigate()
+  useEffect(() => connectApp(() => navigate('/payment/return', { replace: true })), [navigate])
   if (loading) return <p className="empty">Loading…</p>
   if (!user) {
     return (

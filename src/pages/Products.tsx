@@ -9,7 +9,7 @@ import { useForm } from '../lib/form'
 import { dateTime, errorMessage, money, quantity } from '../lib/format'
 import { compressImage } from '../lib/image'
 import { IMPORT_COLUMNS, parseProducts } from '../lib/importProducts'
-import { download } from '../lib/report'
+import { download } from '../lib/native'
 import type { Product, StockMovement } from '../lib/types'
 
 type Dialog = { kind: 'edit'; product?: Product } | { kind: 'stock'; product: Product } | { kind: 'import' }
@@ -92,7 +92,7 @@ function ProductList({ onOpen }: { onOpen: (dialog: Dialog) => void }) {
 }
 
 function ProductDialog({ product, onClose }: { product?: Product; onClose: () => void }) {
-  const { business, branch, images, refresh } = useShop()
+  const { business, branch, images, online, refresh, save } = useShop()
   const notify = useToast()
   const [id] = useState(() => product?.id ?? crypto.randomUUID())
   const { form, field } = useForm({
@@ -111,19 +111,20 @@ function ProductDialog({ product, onClose }: { product?: Product; onClose: () =>
   return (
     <Modal title={product ? 'Edit product' : 'Add product'} submitLabel="Save" onClose={onClose} onSubmit={async () => {
       const old = product?.image_path ?? null
-      const image_path = photo ? await uploadPhoto(business.id, photo) : photo === null ? null : old
+      const noPhoto = Boolean(photo) && !online // photos cannot wait on the device
+      const image_path = photo && !noPhoto ? await uploadPhoto(business.id, photo) : photo === null ? null : old
+      let result
       try {
-        await rpc('save_product', { p: {
+        result = await save('save_product', {
           ...form, id, business_id: business.id, branch_id: branch.id, taxable, image_path, cost_price: Number(form.cost_price),
           selling_price: Number(form.selling_price), opening_stock: Number(form.opening_stock), low_stock: Number(form.low_stock),
-        } })
+        })
       } catch (e) {
-        if (photo && image_path) await removePhoto(image_path)
+        if (photo && !noPhoto && image_path) await removePhoto(image_path)
         throw e
       }
-      if (photo !== undefined && old) await removePhoto(old)
-      notify('Product saved.')
-      await refresh()
+      if (photo !== undefined && old && result === 'saved') await removePhoto(old)
+      notify(result === 'saved' ? 'Product saved.' : `Saved on this device. It will be sent when internet returns.${noPhoto ? ' Add the photo once you are online.' : ''}`)
     }}>
       <div className="photo">
         <div className="thumb large">{shown ? <img src={shown} alt="Product" /> : <span className="muted">No photo</span>}</div>
@@ -168,7 +169,7 @@ function ProductDialog({ product, onClose }: { product?: Product; onClose: () =>
 }
 
 function StockDialog({ product, onClose }: { product: Product; onClose: () => void }) {
-  const { account, branch, data, stock, refresh } = useShop()
+  const { account, branch, data, stock, save } = useShop()
   const notify = useToast()
   const [id] = useState(() => crypto.randomUUID()) // Same id on a retry, so stock never moves twice.
   const others = account.branches.filter((b) => b.id !== branch.id && b.active)
@@ -178,14 +179,15 @@ function StockDialog({ product, onClose }: { product: Product; onClose: () => vo
 
   return (
     <Modal title={product.name} submitLabel={action === 'Correct stock' ? 'Save count' : 'Send stock'} onClose={onClose} onSubmit={async () => {
+      let result
       if (action === 'Correct stock') {
         if (change === 0) throw new Error('The count is the same as the current stock.')
-        await rpc('adjust_stock', { p_id: id, p_branch: branch.id, p_product: product.id, p_change: change, p_note: form.reason })
+        result = await save('adjust_stock', { p_id: id, p_branch: branch.id, p_product: product.id, p_change: change, p_note: form.reason })
       } else {
-        await rpc('transfer_stock', { p_id: id, p_from: branch.id, p_to: form.to, p_product: product.id, p_quantity: Number(form.quantity) })
+        if (Number(form.quantity) > stock(product.id)) throw new Error(`Only ${quantity(stock(product.id))} in stock.`)
+        result = await save('transfer_stock', { p_id: id, p_from: branch.id, p_to: form.to, p_product: product.id, p_quantity: Number(form.quantity) })
       }
-      notify('Stock updated.')
-      await refresh()
+      notify(result === 'saved' ? 'Stock updated.' : 'Saved on this device. It will be sent when internet returns.')
     }}>
       {account.branches.filter((b) => account.openable.includes(b.id)).map((b) => (
         <div className="row" key={b.id}><span>{b.name}</span><strong>{quantity(data.stock.find((s) => s.branch_id === b.id && s.product_id === product.id)?.quantity ?? 0)}</strong></div>
@@ -235,7 +237,7 @@ function ImportDialog({ onClose }: { onClose: () => void }) {
           const { default: writeExcel } = await import('write-excel-file/browser')
           const file = writeExcel([IMPORT_COLUMNS, ['Cooking oil 2L', 'OIL2', '6001234567890', 'Groceries', 3.2, 4, 24, 6]]
             .map((row) => row.map((value) => ({ value, type: typeof value === 'number' ? Number : String }) as { value: string; type: typeof String })))
-          download(await file.toBlob(), 'products-template.xlsx')
+          await download(await file.toBlob(), 'products-template.xlsx')
         }}>Download a template</button>
         <label className="file">Choose Excel file
           <input type="file" accept=".xlsx" onChange={async (e) => {

@@ -4,10 +4,12 @@ import { PageHead, Table, Tile } from '../components/ui'
 import { useShop } from '../context/shop'
 import { useToast } from '../context/toast'
 import { loadPeriod } from '../lib/api'
-import { daysAgo, errorMessage, money, quantity } from '../lib/format'
-import { buildReport, download, toExcel, toPdf } from '../lib/report'
+import { dateTime, daysAgo, errorMessage, isoDate, money, quantity } from '../lib/format'
+import { download } from '../lib/native'
+import { readCache, shopCache } from '../lib/offline'
+import { buildReport, toExcel, toPdf } from '../lib/report'
 import { financials, salesOverTime } from '../lib/stats'
-import type { MoneyEntry, Sale } from '../lib/types'
+import type { MoneyEntry, Sale, ShopData } from '../lib/types'
 
 const PRESETS: [string, () => string][] = [
   ['Today', () => daysAgo(0)], ['7 days', () => daysAgo(6)], ['30 days', () => daysAgo(29)],
@@ -15,7 +17,7 @@ const PRESETS: [string, () => string][] = [
 ]
 
 export function Reports() {
-  const { account, business, branch, data } = useShop()
+  const { account, business, branch, data, online, syncedAt, user } = useShop()
   const notify = useToast()
   const [from, setFrom] = useState(() => daysAgo(29))
   const [to, setTo] = useState(() => daysAgo(0))
@@ -23,6 +25,7 @@ export function Reports() {
   const [name, setName] = useState('Profit and loss')
   const [period, setPeriod] = useState<{ sales: Sale[]; money: MoneyEntry[] } | null>(null)
   const [error, setError] = useState('')
+  const [local, setLocal] = useState(false) // made from this device's copy
   const [busy, setBusy] = useState(false)
   const branches = useMemo(() => account.branches.filter((b) => (shop ? b.id === shop : account.openable.includes(b.id))), [account, shop])
 
@@ -31,10 +34,19 @@ export function Reports() {
     let cancelled = false
     setPeriod(null)
     setError('')
-    loadPeriod(branches.map((b) => b.id), from, to).then(
+    const fromDevice = async () => {
+      if (from < daysAgo(30)) throw new Error('Without internet, reports go back 31 days. Choose a later start date.')
+      const copies = await Promise.all(branches.map((b) => (b.id === branch.id ? data : readCache<ShopData>(shopCache(user.id, b.id)))))
+      if (copies.some((c) => !c)) throw new Error('Not every shop is stored on this device yet. Choose one shop, or press Sync when you have internet.')
+      const inPeriod = (x: { created_at: string }) => { const day = isoDate(new Date(x.created_at)); return day >= from && day <= to }
+      return { sales: copies.flatMap((c) => c!.sales).filter(inPeriod), money: copies.flatMap((c) => c!.money).filter(inPeriod) }
+    }
+    setLocal(!online)
+    void (online ? loadPeriod(branches.map((b) => b.id), from, to) : fromDevice()).then(
       (next) => { if (!cancelled) setPeriod(next) }, (e) => { if (!cancelled) setError(errorMessage(e)) })
     return () => { cancelled = true }
-  }, [branches, from, to])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [branches, from, to, online, !online && data])
 
   const report = useMemo(() => period && buildReport({ business: business.name, branches, from, to, ...period, data }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -46,7 +58,7 @@ export function Reports() {
     if (!report) return
     setBusy(true)
     try {
-      download(await (format === 'pdf' ? toPdf(report) : toExcel(report)), `${business.name} report ${from} to ${to}.${format}`)
+      await download(await (format === 'pdf' ? toPdf(report) : toExcel(report)), `${business.name} report ${from} to ${to}.${format}`)
     } catch (e) {
       notify(errorMessage(e), 'error')
     }
@@ -70,6 +82,7 @@ export function Reports() {
           {account.branches.filter((b) => account.openable.includes(b.id)).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
         </select></label>
       </div>
+      {local && !error && <p className="banner">Made from this device's copy{syncedAt && `, last synced ${dateTime(syncedAt)}`}. Sales from other devices since then are missing.</p>}
       {error && <p className="error">{error}</p>}
       {!report && !error && <p className="empty">Loading…</p>}
       {report && period && f && section && (

@@ -1,9 +1,14 @@
 import { useEffect } from 'react'
 import { signOut } from './api'
+import { isApp } from './native'
 
-/** Signs out after a period without input, but never offline: nobody could sign back in. */
+/**
+ * On a shared computer, signs out after a period without input, but never offline: nobody could sign
+ * back in. The Android app stays signed in, behind the phone's own lock.
+ */
 export function useIdleSignOut(minutes: number) {
   useEffect(() => {
+    if (isApp) return
     let last = Date.now()
     const touch = () => { last = Date.now() }
     const events = ['pointerdown', 'keydown', 'scroll'] as const

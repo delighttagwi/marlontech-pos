@@ -8,4 +8,10 @@ const key = env.VITE_SUPABASE_ANON_KEY ?? env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_K
 export const isConfigured = Boolean(url && key && !url.includes('YOUR-PROJECT'))
 
 // The placeholder is never contacted: main.tsx shows setup steps when unconfigured.
-export const supabase = createClient(isConfigured ? url! : 'http://localhost', isConfigured ? key! : 'unconfigured')
+const address = isConfigured ? url! : 'http://localhost'
+/** Where the session is kept on this device. This is also the library's own default name. */
+const SESSION_KEY = `sb-${new URL(address).hostname.split('.')[0]}-auth-token`
+export const supabase = createClient(address, isConfigured ? key! : 'unconfigured', { auth: { storageKey: SESSION_KEY } })
+
+/** True once someone has signed in here, until they sign out or the server ends their session. */
+export const hasSavedSession = () => localStorage.getItem(SESSION_KEY) !== null

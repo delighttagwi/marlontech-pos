@@ -1,6 +1,8 @@
 // Product name, wording and contacts. Licence prices are changed on the System administration page.
 export const APP_NAME = 'Marlontech Quick POS'
 export const APP_TAGLINE = 'Smart Business. Simple Management. Real Growth.'
+/** Where the web app is published (wrangler.jsonc), for links sent from the Android app. */
+export const SITE_URL = 'https://marlontech.datalife.co.zw'
 export const CURRENCY = '$'
 export const COMPANY = {
   name: 'Marlontech Solutions Pvt Ltd',

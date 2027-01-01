@@ -39,8 +39,12 @@ nav a.active { background: var(--navy); color: #fff; }
 .who .muted, .role { text-transform: capitalize; }
 .muted { color: var(--muted); font-weight: 400; }
 .menu-button { padding: 8px 10px; }
-.cloud { color: var(--brand); display: flex; }
-.cloud.off { color: #9c948e; }
+.sync { display: inline-flex; align-items: center; justify-content: center; gap: 8px; position: relative; }
+.sync.off:not(.primary) { color: #77706a; }
+.sync.busy svg { animation: turn 1s linear infinite; }
+.sync .count { background: var(--red); color: #fff; border-radius: 999px; min-width: 20px; padding: 0 6px; font-size: 0.8rem; line-height: 20px; }
+@keyframes turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sync.busy svg { animation: none; } }
 main { display: grid; gap: 16px; }
 .banner { background: var(--tint); padding: 10px 14px; border-radius: 12px; margin-bottom: 16px; }
 
@@ -171,7 +175,10 @@ th { background: var(--tint); white-space: nowrap; }
   .app > header { position: sticky; top: 0; z-index: 1; gap: 10px; padding: 8px 12px; background: #fff; }
   .app > header img { display: none; }
   .app > header strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 1rem; line-height: 1.2; }
-  .app > header select { max-width: 42vw; text-overflow: ellipsis; }
+  .app > header select { max-width: 38vw; text-overflow: ellipsis; }
+  .app > header .sync { padding: 8px 10px; }
+  .app > header .sync-label { display: none; }
+  .app > header .sync .count { position: absolute; top: -6px; right: -4px; }
   .app > main { padding: 14px 12px 48px; gap: 14px; }
   .banner { margin-bottom: 0; }
   .card, button.item { padding: 14px; border-radius: 16px; }

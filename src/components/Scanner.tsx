@@ -1,13 +1,43 @@
 import { useEffect, useRef, useState } from 'react'
+import { useToast } from '../context/toast'
+import { isApp } from '../lib/native'
 import { Modal } from './Modal'
 
 interface Detector { detect: (source: HTMLVideoElement) => Promise<{ rawValue: string }[]> }
 const BarcodeDetector = (window as unknown as { BarcodeDetector?: new () => Detector }).BarcodeDetector
 
 /** Camera scanning needs a browser feature that Chrome on Android has. USB scanners work everywhere. */
-export const canScan = Boolean(BarcodeDetector && navigator.mediaDevices)
+export const canScan = isApp || Boolean(BarcodeDetector && navigator.mediaDevices)
 
-export function Scanner({ onScan, onClose }: { onScan: (code: string) => void; onClose: () => void }) {
+interface Props { onScan: (code: string) => void; onClose: () => void }
+export const Scanner = isApp ? AppScanner : WebScanner
+
+/** The Android app has its own full-screen scanner. */
+function AppScanner(props: Props) {
+  const notify = useToast()
+  const latest = useRef(props)
+  latest.current = props
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    const scan = async () => {
+      const { CapacitorBarcodeScanner, CapacitorBarcodeScannerTypeHint } = await import('@capacitor/barcode-scanner')
+      const { ScanResult } = await CapacitorBarcodeScanner.scanBarcode({
+        hint: CapacitorBarcodeScannerTypeHint.ALL, vibrateOnScan: true, cancelButtonAccessibilityLabel: 'Close',
+      })
+      if (ScanResult) latest.current.onScan(ScanResult)
+      else latest.current.onClose()
+    }
+    scan().catch((e) => {
+      if (!/cancel/i.test(String(e?.message))) notify('The camera could not be opened. Allow it in the phone settings for this app.', 'error')
+      latest.current.onClose()
+    })
+  }, [notify])
+  return null
+}
+
+function WebScanner({ onScan, onClose }: Props) {
   const video = useRef<HTMLVideoElement>(null)
   const [error, setError] = useState<string | null>(null)
   const handle = useRef(onScan)

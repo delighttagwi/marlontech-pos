@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { can as memberCan } from '../lib/access'
-import { deviceId, loadActivity, loadCatalogue, rpc, saveOrQueue, signedImageUrls, syncQueue } from '../lib/api'
+import { deviceId, loadActivity, loadCatalogue, rpc, saveOrQueue, signedImageUrls, syncQueue, within } from '../lib/api'
 import { errorMessage } from '../lib/format'
-import { operationsOf, readCache, writeCache, type Operation } from '../lib/offline'
+import { operationsOf, readCache, shopCache, writeCache, type Operation } from '../lib/offline'
 import { withPending } from '../lib/pending'
 import { stockOf } from '../lib/stats'
 import { supabase } from '../lib/supabase'
@@ -26,7 +26,12 @@ interface Shop {
   operations: Operation[]
   can: (permission: Permission) => boolean
   stock: (productId: string) => number
-  refresh: () => Promise<void>
+  refresh: () => Promise<boolean>
+  /** When this shop last matched the server, as an ISO time. */
+  syncedAt: string | null
+  syncing: boolean
+  /** Sends what is waiting, then fetches the latest of every shop. False if the server could not be reached. */
+  syncNow: () => Promise<boolean>
   /** Saves now, or keeps the work on this device until there is internet. */
   save: (name: Operation['name'], payload: Record<string, unknown>) => Promise<'saved' | 'queued'>
 }
@@ -45,6 +50,10 @@ export function ShopProvider({ children }: { children: ReactNode }) {
   const [images, setImages] = useState<Record<string, string>>({})
   const [operations, setOperations] = useState<Operation[]>([])
   const latest = useRef({ catalogue: 0, activity: 0 })
+  const syncedKey = `pos-synced:${user.id}:${branchId}`
+  const [syncedAt, setSyncedAt] = useState(() => localStorage.getItem(syncedKey))
+  const [syncing, setSyncing] = useState(false)
+  const stale = useRef(true) // true until a load works, and again when one fails
 
   const load = useCallback(async (part: 'catalogue' | 'activity' | 'all') => {
     // A slower, older request must not overwrite newer data.
@@ -60,26 +69,53 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       ])
       setLoaded((old) => ({ ...EMPTY, ...old, ...catalogue, ...activity }))
       setError(null)
+      if (part === 'all') stale.current = false
+      const now = new Date().toISOString()
+      localStorage.setItem(syncedKey, now)
+      setSyncedAt(now)
+      return true
     } catch (e) {
       setError(errorMessage(e))
+      stale.current = true
+      return false
     }
-  }, [businessId, branchId, openable])
+  }, [businessId, branchId, openable, syncedKey])
 
   const refresh = useCallback(() => load('all'), [load])
   const readQueue = useCallback(
     () => operationsOf(user.id).then(setOperations, (e) => console.error('Could not read the offline queue', e)), [user.id])
   const sync = useCallback(async () => {
-    if (navigator.onLine && (await syncQueue(user.id)) > 0) await refresh()
+    if (navigator.onLine && ((await syncQueue(user.id)) > 0 || stale.current)) await refresh()
   }, [user.id, refresh])
 
+  const syncNow = useCallback(async () => {
+    if (!navigator.onLine) return false
+    setSyncing(true)
+    try {
+      await syncQueue(user.id)
+      const [done] = await within(45_000, Promise.all([refresh(), reloadAccounts()]))
+      if (!done) return false
+      // Keep a copy of the other shops too, so they can be opened without internet.
+      const catalogue = await loadCatalogue(businessId)
+      for (const other of openable.split(',').filter((id) => id !== branchId)) {
+        await writeCache(shopCache(user.id, other), { ...catalogue, ...(await loadActivity(other, openable.split(','))) })
+      }
+      return true
+    } catch (e) {
+      console.error('Could not sync', e)
+      return false
+    } finally {
+      setSyncing(false)
+    }
+  }, [user.id, businessId, branchId, openable, refresh, reloadAccounts])
+
   // Load once, then reload whenever this shop changes on any device.
-  const cacheKey = `shop:${user.id}:${branchId}`
+  const cacheKey = shopCache(user.id, branchId)
   useEffect(() => {
     let stopped = false
     void readCache<ShopData>(cacheKey).then((cached) => { if (cached && !stopped) setLoaded((old) => old ?? cached) })
     void readQueue()
-    void sync()
-    void refresh()
+    void refresh().then(sync)
 
     const timers: Record<string, number> = {}
     const soon = (key: string, action: () => void) => () => {
@@ -96,12 +132,21 @@ export function ShopProvider({ children }: { children: ReactNode }) {
 
     const onOnline = () => {
       setOnline(true)
-      void sync().then(refresh)
+      stale.current = true
+      void sync()
+      // Renewing an old session can take a few seconds more.
+      for (const seconds of [3, 8, 15]) timers[`online${seconds}`] = window.setTimeout(sync, seconds * 1000)
+    }
+    // A phone stops live updates while the app is in the background.
+    const onVisible = () => {
+      const age = Date.now() - new Date(localStorage.getItem(syncedKey) ?? 0).getTime()
+      if (document.visibilityState === 'visible' && navigator.onLine && age > 60_000) onOnline()
     }
     const onOffline = () => setOnline(false)
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     window.addEventListener('pos:queue', readQueue)
+    document.addEventListener('visibilitychange', onVisible)
     // A browser can believe it is online when the internet is down, so keep trying.
     const retry = window.setInterval(sync, 30_000)
     return () => {
@@ -111,9 +156,10 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
       window.removeEventListener('pos:queue', readQueue)
+      document.removeEventListener('visibilitychange', onVisible)
       void supabase.removeChannel(channel)
     }
-  }, [businessId, branchId, cacheKey, load, refresh, sync, readQueue, reloadAccounts])
+  }, [businessId, branchId, cacheKey, load, refresh, sync, readQueue, reloadAccounts, syncedKey])
 
   useEffect(() => {
     if (loaded) void writeCache(cacheKey, loaded)
@@ -139,7 +185,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
 
   const data = useMemo(() => loaded && withPending(loaded, operations, branchId), [loaded, operations, branchId])
   const value = useMemo<Shop>(() => ({
-    data, error, online, blocked, images, operations, refresh,
+    data, error, online, blocked, images, operations, refresh, syncedAt, syncing, syncNow,
     can: (permission) => memberCan(account.member, permission),
     stock: (productId) => (data ? stockOf(data.stock, productId, [branchId]) : 0),
     save: async (name, payload) => {
@@ -148,7 +194,7 @@ export function ShopProvider({ children }: { children: ReactNode }) {
       else void sync()
       return result
     },
-  }), [data, error, online, blocked, images, operations, refresh, sync, account.member, branchId, user.id])
+  }), [data, error, online, blocked, images, operations, refresh, syncedAt, syncing, syncNow, sync, account.member, branchId, user.id])
   return <ShopContext value={value}>{children}</ShopContext>
 }
 

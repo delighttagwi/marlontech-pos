@@ -1,6 +1,6 @@
 import { initiatePayment } from '../_shared/pesepay.ts'
 import { PLAN_CURRENCY, PLANS } from '../_shared/plans.ts'
-import { env, pesepayKeys, serve } from '../_shared/server.ts'
+import { ANDROID_APP, env, pesepayKeys, serve } from '../_shared/server.ts'
 
 // The browser names a package; the price is looked up in the database, so it cannot be changed by the customer.
 serve(async (user, admin, body, site) => {
@@ -22,7 +22,8 @@ serve(async (user, admin, body, site) => {
     amount: price,
     currencyCode: PLAN_CURRENCY,
     reason: `Marlontech Quick POS licence - ${plan.label}`,
-    returnUrl: `${site}/payment/return`, // where the browser goes
+    // where the browser goes
+    returnUrl: site === ANDROID_APP ? `${env('SUPABASE_URL')}/functions/v1/pesepay-return` : `${site}/payment/return`,
     resultUrl: `${env('SUPABASE_URL')}/functions/v1/pesepay-callback`, // where Pesepay reports the result
   })
 

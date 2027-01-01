@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react'
 import { LicencePanel } from '../components/LicencePanel'
 import { Modal } from '../components/Modal'
+import { SyncButton } from '../components/SyncButton'
 import { PageHead } from '../components/ui'
 import { APP_NAME, COMPANY } from '../config'
 import { useShop } from '../context/shop'
 import { useToast } from '../context/toast'
-import { changePassword, deviceId, loadDevices, rpc, type Device } from '../lib/api'
+import { changePassword, deviceId, loadDevices, rpc, send, type Device } from '../lib/api'
 import { useForm } from '../lib/form'
-import { dateTime, errorMessage } from '../lib/format'
-import { removeOperation, saveOperation } from '../lib/offline'
+import { dateTime, errorMessage, plural } from '../lib/format'
+import { removeOperation, saveOperation, type Operation } from '../lib/offline'
+
+const OPERATIONS: Record<Operation['name'], string> = {
+  record_sale: 'Sale', record_money: 'Payment or expense', save_customer: 'Customer', save_product: 'Product', adjust_stock: 'Stock count',
+  transfer_stock: 'Stock sent to another shop', save_supplier: 'Supplier', record_purchase: 'Purchase',
+}
 
 export function Settings() {
   const { can, user } = useShop()
@@ -16,6 +22,7 @@ export function Settings() {
   return (
     <>
       <PageHead title="Settings & licensing" />
+      <SyncCard />
       <Refused />
       {can('admin') && <><LicencePanel /><BusinessForm /><Devices /></>}
       <section className="card row">
@@ -25,6 +32,19 @@ export function Settings() {
       <p className="muted">{APP_NAME}, powered by <a href={COMPANY.website}>{COMPANY.name}</a>. WhatsApp {COMPANY.whatsapp}</p>
       {password && <PasswordDialog email={user.email} onClose={() => setPassword(false)} />}
     </>
+  )
+}
+
+function SyncCard() {
+  const { operations, syncedAt } = useShop()
+  const waiting = operations.filter((o) => !o.error).length
+  return (
+    <section className="card row wrap">
+      <div><h2>Sync</h2>
+        <p className="muted">{waiting > 0 ? `${plural(waiting, 'record')} waiting to be sent. ` : 'Nothing is waiting to be sent. '}
+          {syncedAt ? `Last synced ${dateTime(syncedAt)}.` : 'Not synced yet.'} It also happens by itself whenever there is internet.</p></div>
+      <SyncButton className="primary" />
+    </section>
   )
 }
 
@@ -38,11 +58,11 @@ function Refused() {
       <h2>Offline records that could not be saved</h2>
       {refused.map((o) => (
         <div className="item order wrap" key={o.id}>
-          <div className="grow"><strong>{{ record_sale: 'Sale', record_money: 'Payment or expense', save_customer: 'Customer' }[o.name]}</strong><span className="muted">{dateTime(o.createdAt)}</span><span className="negative">{o.error}</span></div>
+          <div className="grow"><strong>{OPERATIONS[o.name]}</strong><span className="muted">{dateTime(o.createdAt)}</span><span className="negative">{o.error}</span></div>
           <div className="buttons">
             <button onClick={async () => {
               try {
-                await rpc(o.name, { p: o.payload })
+                await send(o)
                 await removeOperation(o.id)
                 await refresh()
               } catch (e) {

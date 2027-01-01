@@ -135,12 +135,3 @@ export async function toExcel(report: Report): Promise<Blob> {
   const { default: writeExcel } = await import('write-excel-file/browser')
   return writeExcel(excelSheets(report)).toBlob()
 }
-
-export function download(blob: Blob, fileName: string) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = fileName
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 10_000)
-}

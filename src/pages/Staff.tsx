@@ -7,6 +7,7 @@ import { useToast } from '../context/toast'
 import { loadActivityLog, loadMembers, rpc, type LogEntry } from '../lib/api'
 import { useForm } from '../lib/form'
 import { dateTime, errorMessage } from '../lib/format'
+import { publicUrl } from '../lib/native'
 import { PERMISSIONS, type Branch, type Member } from '../lib/types'
 
 const ROLES = {
@@ -31,7 +32,7 @@ export function Staff() {
     if (tab === 'Activity') loadActivityLog(business.id).then(setLog, (e) => notify(errorMessage(e), 'error'))
   }, [tab, business.id, notify])
 
-  const invite = (m: Member) => `You have been added to ${business.name} on ${APP_NAME} as ${m.role}. Register with ${m.email} here: ${window.location.origin}/register?email=${encodeURIComponent(m.email)}`
+  const invite = (m: Member) => `You have been added to ${business.name} on ${APP_NAME} as ${m.role}. Register with ${m.email} here: ${publicUrl}/register?email=${encodeURIComponent(m.email)}`
 
   return (
     <>

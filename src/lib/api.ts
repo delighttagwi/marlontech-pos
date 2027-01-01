@@ -1,4 +1,5 @@
 import { operationsOf, removeOperation, saveOperation, type Operation } from './offline'
+import { openCheckout } from './native'
 import { supabase } from './supabase'
 import type {
   Account, Branch, Business, Customer, Licence, Member, MoneyEntry, Product, Purchase, Sale, Shift, ShopData, StockMovement, StockRow, Supplier,
@@ -132,6 +133,17 @@ export async function rpc<T = void>(name: string, args?: Record<string, unknown>
   throw new Error(error.message)
 }
 
+/** Gives up waiting when the connection is there but nothing answers. */
+export const within = <T>(ms: number, work: Promise<T>) => {
+  let timer: number | undefined
+  const late = new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new Unreachable('No connection to the server. Please try again.')), ms) })
+  return Promise.race([work, late]).finally(() => window.clearTimeout(timer))
+}
+
+/** Sends one piece of work. Stock moves take their values one by one; the rest take a single object. */
+export const send = ({ name, payload }: Pick<Operation, 'name' | 'payload'>) =>
+  within(15_000, rpc(name, name === 'adjust_stock' || name === 'transfer_stock' ? payload : { p: payload }))
+
 /**
  * For work that must go on without internet. Saves it now if the server answers,
  * otherwise keeps it on this device. Sending twice is safe: the payload carries its own id.
@@ -141,7 +153,7 @@ export async function saveOrQueue(userId: string, branchId: string, name: Operat
   const waiting = (await operationsOf(userId)).some((o) => !o.error)
   if (navigator.onLine && !waiting) {
     try {
-      await rpc(name, { p: payload })
+      await send({ name, payload })
       return 'saved'
     } catch (e) {
       if (!(e instanceof Unreachable)) throw e
@@ -162,7 +174,7 @@ export function syncQueue(userId: string): Promise<number> {
     for (const operation of await operationsOf(userId)) {
       if (operation.error) continue
       try {
-        await rpc(operation.name, { p: operation.payload })
+        await send(operation)
         await removeOperation(operation.id)
         sent++
       } catch (e) {
@@ -205,7 +217,7 @@ export async function startCheckout(businessId: string, months: number) {
   const { data, error } = await supabase.functions.invoke<{ redirectUrl: string; reference: string }>('pesepay-initiate', { body: { businessId, months } })
   if (error || !data) throw new Error('Could not open Pesepay checkout. Please try again.')
   sessionStorage.setItem(CHECKOUT, data.reference) // so the return page asks about this payment and no other
-  window.location.assign(data.redirectUrl)
+  await openCheckout(data.redirectUrl)
 }
 
 /** True if a checkout from the last 7 days (as far back as pesepay-status looks) has no result yet. */
