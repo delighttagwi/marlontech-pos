@@ -1,13 +1,13 @@
-// Pesepay client. Runs only on the server: the keys must never reach a browser.
+// Pesepay client, following https://developers.pesepay.com. Runs only on the server: the keys must never reach a browser.
 // Web Crypto only, so the same file runs in Deno and in the Node tests.
 
 const HOSTS = {
-  test: 'https://api.test.pesepay.com',
-  live: 'https://api.pesepay.com',
+  test: 'https://api.test.sandbox.pesepay.com/payments-engine',
+  live: 'https://api.pesepay.com/api/payments-engine',
 }
 export type PesepayMode = keyof typeof HOSTS
 
-const endpoint = (keys: PesepayKeys, path: string) => `${HOSTS[keys.mode]}/api/payments-engine/v1/payments/${path}`
+const endpoint = (keys: PesepayKeys, path: string) => `${HOSTS[keys.mode]}/v1/payments/${path}`
 
 export interface PesepayKeys {
   mode: PesepayMode
@@ -86,8 +86,16 @@ export function toPaymentStatus(transactionStatus: unknown): PaymentStatus {
   return FAILED.has(String(transactionStatus)) ? 'failed' : 'pending'
 }
 
-export async function checkPayment(keys: PesepayKeys, reference: string): Promise<PaymentStatus> {
+/** Paid means Pesepay says SUCCESS for this reference and for the amount that was asked. */
+export async function checkPayment(
+  keys: PesepayKeys, reference: string, expected: { amount: number; currencyCode: string },
+): Promise<PaymentStatus> {
   const result = await call(keys, endpoint(keys, `check-payment?referenceNumber=${encodeURIComponent(reference)}`))
   if (result.referenceNumber !== reference) throw new Error('Pesepay answered for a different payment.')
-  return toPaymentStatus(result.transactionStatus)
+  const status = toPaymentStatus(result.transactionStatus)
+  const { amount, currencyCode } = (result.amountDetails ?? {}) as { amount?: unknown; currencyCode?: unknown }
+  if (status === 'paid' && (Number(amount) !== expected.amount || currencyCode !== expected.currencyCode)) {
+    throw new Error(`Paid ${amount} ${currencyCode} instead of ${expected.amount} ${expected.currencyCode}.`)
+  }
+  return status
 }

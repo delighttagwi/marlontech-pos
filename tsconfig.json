@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "paths": { "npm:@supabase/supabase-js@2": ["./node_modules/@supabase/supabase-js"] },
     "target": "ES2022",
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "ESNext",
@@ -13,5 +14,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "vite.config.ts", "supabase/functions/_shared/pesepay.ts"]
+  "include": ["src", "tests", "vite.config.ts", "supabase/functions/_shared/pesepay.ts", "supabase/functions/_shared/plans.ts"]
 }

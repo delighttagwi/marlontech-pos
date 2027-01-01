@@ -7,7 +7,14 @@ export function env(name: string): string {
   return value
 }
 
-export const siteUrl = () => env('SITE_URL').replace(/\/+$/, '')
+/**
+ * The address of the app. SITE_URL may list several, separated by commas: customers go back to
+ * the one they came from, and anything not on the list gets the first.
+ */
+function siteUrl(request: Request): string {
+  const sites = env('SITE_URL').split(',').map((s) => s.trim().replace(/\/+$/, '')).filter(Boolean)
+  return sites.find((s) => s === request.headers.get('Origin')) ?? sites[0]
+}
 
 // Anything other than an explicit "live" uses the sandbox, where no money moves.
 export const pesepayKeys = (): PesepayKeys => ({
@@ -17,10 +24,12 @@ export const pesepayKeys = (): PesepayKeys => ({
 })
 
 /** Handles CORS and sign-in, then runs the handler with an admin database client. */
-export function serve(handler: (user: User, admin: SupabaseClient) => Promise<unknown>) {
+export function serve(handler: (user: User, admin: SupabaseClient, body: Record<string, unknown>, site: string) => Promise<unknown>) {
   Deno.serve(async (request) => {
+    const site = siteUrl(request)
     const headers = {
-      'Access-Control-Allow-Origin': siteUrl(),
+      'Access-Control-Allow-Origin': site,
+      'Vary': 'Origin',
       'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
       'Content-Type': 'application/json',
     }
@@ -33,7 +42,8 @@ export function serve(handler: (user: User, admin: SupabaseClient) => Promise<un
       const token = (request.headers.get('Authorization') ?? '').replace('Bearer ', '')
       const { data } = await admin.auth.getUser(token)
       if (!data.user) return new Response(JSON.stringify({ error: 'Please sign in.' }), { status: 401, headers })
-      return new Response(JSON.stringify(await handler(data.user, admin)), { headers })
+      const body = await request.json().catch(() => ({}))
+      return new Response(JSON.stringify(await handler(data.user, admin, body ?? {}, site)), { headers })
     } catch (error) {
       console.error(error)
       return new Response(JSON.stringify({ error: 'The payment service is unavailable. Please try again.' }), {

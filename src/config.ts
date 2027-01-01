@@ -1,5 +1,12 @@
-// Change the product name and wording here; the whole app follows.
+// Product name, wording and contacts. Licence prices are changed on the System administration page.
 export const APP_NAME = 'Marlontech Quick POS'
-export const APP_TAGLINE = 'Inventory & Sales'
+export const APP_TAGLINE = 'Smart Business. Simple Management. Real Growth.'
 export const CURRENCY = '$'
-export const PRO_PRICE = '$3.00'
+export const COMPANY = {
+  name: 'Marlontech Solutions Pvt Ltd',
+  website: 'https://www.marlontech.co.zw',
+  whatsapp: '+263 717 288 955',
+}
+/** Must match is_licensed() in the database. */
+export const GRACE_DAYS = 3
+export { PLANS } from '../supabase/functions/_shared/plans.ts'
