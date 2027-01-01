@@ -178,6 +178,11 @@ th { background: var(--tint); white-space: nowrap; }
   .catalogue .card { padding: 12px; }
   .item.wrap > .buttons { flex-basis: 100%; } /* under the text, so the text keeps its width */
   .row.wrap > .end { justify-items: start; text-align: left; }
+  .system { padding: 10px 12px 48px; gap: 14px; }
+  .system > header { flex-wrap: wrap; }
+  .system > header img { display: none; }
+  .system > header .grow { flex-basis: 100%; }
+  .system .item.wrap > .end { flex-basis: 100%; justify-items: start; text-align: left; }
   .line .text { padding-inline: 4px; }
   .line > span { padding-right: 4px; }
   .basket { scroll-margin-top: 70px; }
